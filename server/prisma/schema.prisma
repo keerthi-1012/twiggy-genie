@@ -1,0 +1,97 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id           String         @id @default(uuid())
+  email        String         @unique
+  passwordHash String
+  name         String
+  city         String         @default("Bengaluru")
+  address      String         @default("MG Road, Bengaluru")
+  lat          Float          @default(12.9716)
+  lng          Float          @default(77.5946)
+  diet         String         @default("veg") // "veg" | "jain" | "eggetarian" | "nonveg"
+  allergens    String[]       @default([])
+  budget       Int            @default(500)
+  token        String         @unique @default(uuid())
+  createdAt    DateTime       @default(now())
+  cartItems    CartItem[]
+  previews     OrderPreview[]
+  orders       Order[]
+}
+
+model Restaurant {
+  id          String   @id // Keep R001..R120 exact
+  name        String
+  city        String
+  cuisine     String
+  description String
+  lat         Float
+  lng         Float
+  rating      Float
+  openHours   String
+  isOpen      Boolean
+  priceBand   Int
+  dishes      Dish[]
+  orders      Order[]
+}
+
+model Dish {
+  id           String     @id // Keep D0001..D3000 exact
+  restaurantId String
+  restaurant   Restaurant @relation(fields: [restaurantId], references: [id])
+  name         String
+  vegType      String     // "veg" | "egg" | "nonveg"
+  jainFriendly Boolean
+  spiceLevel   Int
+  allergens    String[]
+  price        Int
+  prepMinutes  Int
+  rating       Float
+  cartItems    CartItem[]
+}
+
+model CartItem {
+  id       String @id @default(uuid())
+  userId   String
+  user     User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  dishId   String
+  dish     Dish   @relation(fields: [dishId], references: [id])
+  quantity Int    @default(1)
+
+  @@unique([userId, dishId])
+}
+
+model OrderPreview {
+  id             String   @id @default(uuid()) // This is the confirmation_id
+  userId         String
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  restaurantId   String
+  itemsSnapshot  Json
+  totalAmount    Int
+  estimatedEta   Int
+  requiresReconf Boolean  @default(false) // true if totalAmount > 2000
+  used           Boolean  @default(false)
+  expiresAt      DateTime
+  createdAt      DateTime @default(now())
+}
+
+model Order {
+  id            String     @id @default(uuid())
+  userId        String
+  user          User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  restaurantId  String
+  restaurant    Restaurant @relation(fields: [restaurantId], references: [id])
+  items         Json
+  totalAmount   Int
+  deliveryAddr  String
+  estimatedEta  Int
+  manualStatus  String?    // Set if cancelled ("CANCELLED")
+  createdAt     DateTime   @default(now())
+}
