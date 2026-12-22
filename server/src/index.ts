@@ -1,3 +1,4 @@
+import { runGenieAgent } from './agent';
 import 'dotenv/config';
 import cors from 'cors';
 import express, { NextFunction, Request, Response } from 'express';
@@ -218,6 +219,15 @@ app.post('/api/orders/:id/cancel', requireAuth, async (req: AuthRequest, res) =>
     res.json(await cancelOrder(req.user!, { order_id: req.params.id }));
   } catch (err: unknown) {
     res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+app.post('/api/chat', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const { messages = [] } = req.body || {};
+    const result = await runGenieAgent(req.user!, messages);
+    res.json(result);
+  } catch (err: unknown) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
   }
 });
 

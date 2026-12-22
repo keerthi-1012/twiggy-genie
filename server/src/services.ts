@@ -104,7 +104,7 @@ export async function getMenu(
     include: { dishes: { orderBy: { rating: 'desc' } } },
   });
   if (!restaurant) {
-    throw new Error(`Restaurant ${params.restaurant_id} not found.`);
+    throw new Error('Restaurant ' + params.restaurant_id + ' not found.');
   }
 
   const dishes = restaurant.dishes
@@ -132,9 +132,9 @@ export async function getMenu(
         rating: d.rating,
         allowed_for_user: dietOk && blockedAllergens.length === 0,
         blocked_reason: !dietOk
-          ? `Violates user diet (${user.diet})`
+          ? 'Violates user diet (' + user.diet + ')'
           : blockedAllergens.length > 0
-            ? `Contains user allergen(s): ${blockedAllergens.join(', ')}`
+            ? 'Contains user allergen(s): ' + blockedAllergens.join(', ')
             : null,
       };
     })
@@ -179,32 +179,44 @@ export async function addToCart(
     include: { restaurant: true },
   });
   if (!dish) {
-    throw new Error(`Dish ${params.dish_id} not found.`);
+    throw new Error('Dish ' + params.dish_id + ' not found.');
   }
 
-  // Guardrail 1: closed restaurants cannot accept items
   if (!dish.restaurant.isOpen) {
     throw new Error(
-      `BLOCKED: Restaurant "${dish.restaurant.name}" (${dish.restaurant.id}) is currently closed.`
+      'BLOCKED: Restaurant "' +
+        dish.restaurant.name +
+        '" (' +
+        dish.restaurant.id +
+        ') is currently closed.'
     );
   }
 
-  // Guardrail 2: strict diet enforcement in code
   if (!isDietAllowed(user.diet, dish.vegType, dish.jainFriendly)) {
     throw new Error(
-      `BLOCKED: "${dish.name}" (${dish.vegType}, jain_friendly=${dish.jainFriendly}) violates your "${user.diet}" diet.`
+      'BLOCKED: "' +
+        dish.name +
+        '" (' +
+        dish.vegType +
+        ', jain_friendly=' +
+        dish.jainFriendly +
+        ') violates your "' +
+        user.diet +
+        '" diet.'
     );
   }
 
-  // Guardrail 3: strict allergen enforcement in code
   const blocked = findBlockedAllergens(user.allergens, dish.allergens);
   if (blocked.length > 0) {
     throw new Error(
-      `BLOCKED: "${dish.name}" contains restricted allergen(s): ${blocked.join(', ')}.`
+      'BLOCKED: "' +
+        dish.name +
+        '" contains restricted allergen(s): ' +
+        blocked.join(', ') +
+        '.'
     );
   }
 
-  // Single-restaurant cart rule: clear items from another restaurant
   const existing = await prisma.cartItem.findMany({
     where: { userId: user.id },
     include: { dish: true },
@@ -273,7 +285,7 @@ export async function previewOrder(user: User) {
 
   const restaurant = rows[0].dish.restaurant;
   if (!restaurant.isOpen) {
-    throw new Error(`BLOCKED: Restaurant "${restaurant.name}" is closed.`);
+    throw new Error('BLOCKED: Restaurant "' + restaurant.name + '" is closed.');
   }
 
   const snapshot = rows.map((r) => ({
@@ -293,7 +305,7 @@ export async function previewOrder(user: User) {
     user.lng
   );
   const requiresReconf = totalAmount > 2000;
-  const expiresAt = new Date(Date.now() + 5 * 60 * 1000); // 5-minute TTL
+  const expiresAt = new Date(Date.now() + 5 * 60 * 1000);
 
   const preview = await prisma.orderPreview.create({
     data: {
@@ -335,3 +347,91 @@ export async function placeOrder(
     where: { id: params.confirmation_id },
   });
   if (!preview || preview.userId !== user.id) {
+    throw new Error('BLOCKED: Invalid confirmation_id for this user.');
+  }
+  if (preview.used) {
+throw new Error('BLOCKED: This confirmation_id has already been used.');
+}
+if (preview.expiresAt.getTime() < Date.now()) {
+throw new Error('BLOCKED: confirmation_id expired. Call preview_order again.');
+}
+if (preview.requiresReconf && !params.high_value_confirmed) {
+throw new Error(
+'BLOCKED: Order total exceeds ₹2,000. Re-confirm with the user and pass high_value_confirmed=true.'
+);
+}
+const restaurant = await prisma.restaurant.findUnique({
+where: { id: preview.restaurantId },
+});
+if (!restaurant || !restaurant.isOpen) {
+throw new Error('BLOCKED: Restaurant is currently closed.');
+}
+const order = await prisma.$transaction(async (tx) => {
+await tx.orderPreview.update({
+where: { id: preview.id },
+data: { used: true },
+});
+const created = await tx.order.create({
+data: {
+userId: user.id,
+restaurantId: preview.restaurantId,
+items: preview.itemsSnapshot as object,
+totalAmount: preview.totalAmount,
+deliveryAddr: user.address,
+estimatedEta: preview.estimatedEta,
+},
+});
+await tx.cartItem.deleteMany({ where: { userId: user.id } });
+return created;
+});
+return {
+order_id: order.id,
+status: computeOrderStatus(order.createdAt, order.manualStatus),
+restaurant_id: order.restaurantId,
+total_amount: order.totalAmount,
+delivery_address: order.deliveryAddr,
+estimated_eta_minutes: order.estimatedEta,
+created_at: order.createdAt.toISOString(),
+};
+}
+export async function trackOrder(user: User, params: { order_id: string }) {
+const order = await prisma.order.findUnique({
+where: { id: params.order_id },
+include: { restaurant: true },
+});
+if (!order || order.userId !== user.id) {
+throw new Error('Order ' + params.order_id + ' not found.');
+}
+return {
+order_id: order.id,
+status: computeOrderStatus(order.createdAt, order.manualStatus),
+restaurant_id: order.restaurantId,
+restaurant_name: order.restaurant.name,
+items: order.items,
+total_amount: order.totalAmount,
+delivery_address: order.deliveryAddr,
+estimated_eta_minutes: order.estimatedEta,
+created_at: order.createdAt.toISOString(),
+};
+}
+export async function cancelOrder(user: User, params: { order_id: string }) {
+const order = await prisma.order.findUnique({
+where: { id: params.order_id },
+});
+if (!order || order.userId !== user.id) {
+throw new Error('Order ' + params.order_id + ' not found.');
+}
+const currentStatus = computeOrderStatus(order.createdAt, order.manualStatus);
+if (currentStatus === 'OUT_FOR_DELIVERY' || currentStatus === 'DELIVERED') {
+throw new Error('Cannot cancel order in status ' + currentStatus + '.');
+}
+const updated = await prisma.order.update({
+where: { id: order.id },
+data: { manualStatus: 'CANCELLED' },
+});
+return {
+order_id: updated.id,
+status: 'CANCELLED',
+message: 'Order cancelled successfully.',
+};
+}
