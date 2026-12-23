@@ -192,7 +192,8 @@ export async function runGenieAgent(
         Authorization: 'Bearer ' + apiKey,
       },
       body: JSON.stringify({
-        model: '',
+                model: 'openai/gpt-oss-20b',
+
         messages: convo,
         tools: TOOLS,
         tool_choice: 'auto',
