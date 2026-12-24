@@ -86,7 +86,7 @@ export async function searchRestaurants(
       return true;
     });
 
-  return { city: targetCity, count: results.length, restaurants: results.slice(0, 20) };
+  return { city: targetCity, count: results.length, restaurants: results.slice(0, 5) };
 }
 
 export async function getMenu(
@@ -161,7 +161,7 @@ export async function getMenu(
       open_hours: restaurant.openHours,
       rating: restaurant.rating,
     },
-    dishes,
+    dishes: dishes.slice(0, 8),
   };
 }
 

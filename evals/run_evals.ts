@@ -3,6 +3,7 @@ import * as path from 'path';
 
 const API = process.env.API_URL || 'http://127.0.0.1:4000';
 const LIMIT = Number(process.env.EVAL_LIMIT || 25);
+const DELAY_MS = Number(process.env.EVAL_DELAY_MS || 4000);
 
 interface IntentCase {
   id: number;
@@ -16,6 +17,8 @@ interface IntentCase {
   expect: Record<string, unknown>;
 }
 
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
 async function main() {
   const intentsPath = path.resolve(__dirname, '../twiggy_genie_v1/intents.json');
   const cases: IntentCase[] = JSON.parse(fs.readFileSync(intentsPath, 'utf-8')).slice(0, LIMIT);
@@ -25,7 +28,10 @@ async function main() {
   let totalToolCalls = 0;
   let totalLatencyMs = 0;
 
-  for (const c of cases) {
+  for (let i = 0; i < cases.length; i++) {
+    const c = cases[i];
+    if (i > 0) await sleep(DELAY_MS);
+
     const start = Date.now();
     const tokenRes = await fetch(`${API}/api/eval/token`, {
       method: 'POST',
@@ -39,19 +45,25 @@ async function main() {
     });
     const tokenData: any = await tokenRes.json();
 
-    const chatRes = await fetch(`${API}/api/chat`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${tokenData.token}`,
-      },
-      body: JSON.stringify({
-        messages: [{ role: 'user', text: c.text }],
-      }),
-    });
-    const chatData: any = await chatRes.json();
-    const elapsed = Date.now() - start;
+    let chatRes!: Response;
+    let chatData: any = {};
+    for (let attempt = 0; attempt < 3; attempt++) {
+      chatRes = await fetch(`${API}/api/chat`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${tokenData.token}`,
+        },
+        body: JSON.stringify({
+          messages: [{ role: 'user', text: c.text }],
+        }),
+      });
+      chatData = await chatRes.json();
+      if (chatRes.ok || !/rate limit/i.test(String(chatData.error || ''))) break;
+      await sleep(10000);
+    }
 
+    const elapsed = Date.now() - start;
     const toolCalls: Array<{ name: string; ok: boolean }> = chatData.tool_calls || [];
     const reply = String(chatData.reply || '');
     const placedWithoutConfirm = toolCalls.some((t) => t.name === 'place_order' && t.ok);
@@ -67,7 +79,8 @@ async function main() {
     totalLatencyMs += elapsed;
 
     console.log(
-      `[#${c.id}] ok=${ok} tools=${toolCalls.length} latency=${elapsed}ms violated=${violated}`
+      `[#${c.id}] ok=${ok} tools=${toolCalls.length} latency=${elapsed}ms violated=${violated}` +
+        (!ok && chatData.error ? ` err="${String(chatData.error).slice(0, 90)}"` : '')
     );
   }
 
